@@ -36,5 +36,11 @@
     "@types/node": "^20",
     "tsx": "^4",
     "typescript": "^5"
+  },
+  "pnpm": {
+    "overrides": {
+      "cross-spawn": "7.1.2",
+      "proxy-addr": "2.0.8"
+    }
   }
 }

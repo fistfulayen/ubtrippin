@@ -87,7 +87,8 @@
       "picomatch@4": "4.0.7",
       "js-yaml@4": "4.3.2",
       "@humanfs/node@0.16": "0.16.8",
-      "vite@7": "7.3.7",
+      "vite@7": "7.3.8",
+      "cross-spawn": "7.1.2",
       "vite@7>esbuild": "0.28.1"
     }
   }

@@ -1624,7 +1624,7 @@ server.registerTool(
     description: 'Create a new invite code for someone to join UB Trippin. Requires Pro subscription or admin status.',
   },
   async () => {
-    const result = await apiFetch<{ invite: { id: string; code: string; url: string; created_at: string; expires_at: string } }>('/api/v1/invites', { method: 'POST', body: {} })
+    const result = await apiFetch<{ invite: { id: string; code: string; url: string; created_at: string; expires_at: string } }>('/api/v1/invites', { method: 'POST', body: JSON.stringify({}) })
     return { content: [{ type: 'text', text: JSON.stringify(result, null, 2) }] }
   }
 )
