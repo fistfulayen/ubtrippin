@@ -15,8 +15,6 @@ import {
   collectTravelerNames,
 } from '@/lib/trips/assignment'
 import { getDestinationImageUrl } from '@/lib/images/unsplash'
-import { searchBraveImages } from '@/lib/images/brave-image-search'
-import { storeCoverImage } from '@/lib/images/store-cover-image'
 import { locationToCityAsync } from '@/lib/images/airport-cities'
 import { generateTripName, isDefaultTitle } from '@/lib/trips/naming'
 import { buildTripItemDetails, sanitizeHtml } from '@/lib/utils'
@@ -618,63 +616,10 @@ export async function POST(request: NextRequest) {
               console.error('[activation] trackTripCreated failed:', safeErrorMessage(err))
             )
 
-            // Fetch and set cover image for the new trip
-            const location = primaryLocation || item.end_location || item.start_location
-            // Determine cover image search query
-            // For event/ticket-driven trips, search for the event, not the city
-            // Check if this is an event-driven trip (tickets, activities, or items with event details)
-            const isEventTrip = finalExtractionResult.items.every((i) => 
-              i.kind === 'ticket' || i.kind === 'activity' || 
-              (i.details as Record<string, unknown> | undefined)?.event_name != null
-            )
-            let coverSearchQuery: string | null = null
-
-            if (isEventTrip && finalExtractionResult.items.length > 0) {
-              const eventDetails = finalExtractionResult.items[0].details as Record<string, unknown> | undefined
-              const performer = eventDetails?.performer as string | undefined
-              const eventName = eventDetails?.event_name as string | undefined
-              // Use Brave Image Search for events — much better for performers/events than Unsplash
-              const eventQuery = performer || eventName || smartTitle
-              console.log('[webhook] event-driven trip cover image search started', {
-                tripId: maskId(newTrip.id),
-                queryLength: eventQuery.length,
-              })
-              const braveImage = await searchBraveImages(eventQuery)
-              if (braveImage) {
-                // Download and store in Supabase Storage to avoid hotlink issues
-                const storedUrl = await storeCoverImage(braveImage, userId, newTrip.id)
-                if (storedUrl) {
-                  await supabase
-                    .from('trips')
-                    .update({ cover_image_url: storedUrl })
-                    .eq('id', newTrip.id)
-                }
-                coverSearchQuery = null // Skip Unsplash
-              } else {
-                coverSearchQuery = eventQuery // Fall back to Unsplash
-              }
-              console.log('[webhook] event-driven trip cover image fallback search', {
-                tripId: maskId(newTrip.id),
-                queryLength: eventQuery.length,
-              })
-            } else if (location) {
-              // Regular trip — search by location
-              coverSearchQuery = location
-                .replace(/\s*\([A-Z]{3}\)\s*/g, ' ')
-                .replace(/^[A-Z]{3}\s*[-–]\s*/, '')
-                .trim()
-              console.log('[webhook] location cover image search started', {
-                tripId: maskId(newTrip.id),
-                queryLength: coverSearchQuery.length,
-              })
-            }
-
-            if (coverSearchQuery) {
-              const coverImageUrl = await getDestinationImageUrl(coverSearchQuery, smartTitle)
-              console.log('[webhook] cover image resolved', {
-                tripId: maskId(newTrip.id),
-                hasCoverImage: Boolean(coverImageUrl),
-              })
+            // Automatic searches use a canonical destination only. Event names,
+            // titles and raw reservation fields stay out of image providers.
+            if (primaryLocation) {
+              const coverImageUrl = await getDestinationImageUrl(primaryLocation)
               if (coverImageUrl) {
                 await supabase
                   .from('trips')

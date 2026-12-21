@@ -1,4 +1,4 @@
-import { locationToCity } from './airport-cities'
+import { AIRPORT_TO_CITY } from './airport-cities'
 
 const UNSPLASH_ACCESS_KEY = process.env.UNSPLASH_ACCESS_KEY
 
@@ -102,50 +102,25 @@ const DESTINATION_QUERIES: Record<string, string> = {
   'Queenstown': 'Queenstown mountains lake adventure',
 }
 
-/**
- * Builds a destination-aware search query.
- * Uses curated queries for known destinations, falls back to
- * a smarter generic query for unknown cities.
- */
-function buildSearchQuery(cityName: string): string {
-  // Check for exact match
-  if (DESTINATION_QUERIES[cityName]) {
-    return DESTINATION_QUERIES[cityName]
-  }
+// Only fixed, locally supplied strings may cross the automatic cover boundary.
+// A location can contain a whole email line, a guest name, or a full address.
+const cities = new Map(
+  [...Object.keys(DESTINATION_QUERIES), ...Object.values(AIRPORT_TO_CITY)]
+    .map(city => [city.toLowerCase(), city] as const)
+)
 
-  // Check for partial match (e.g., "New York" matches "New York City")
-  for (const [key, query] of Object.entries(DESTINATION_QUERIES)) {
-    if (key.toLowerCase().includes(cityName.toLowerCase()) ||
-        cityName.toLowerCase().includes(key.toLowerCase())) {
-      return query
-    }
-  }
-
-  // Smart fallback: city name + "travel landmark scenic" 
-  // Avoids the generic "skyline" look that makes every city look the same
-  return `${cityName} travel landmark scenic landscape`
+export function coverSearchQuery(location: string): string | null {
+  if (typeof location !== 'string' || location.length > 300 || /[\r\n@]/.test(location)) return null
+  const text = location.trim()
+  const code = text.match(/^([A-Z]{3})$/)?.[1] ?? text.match(/\(([A-Z]{3})\)$/)?.[1]
+  const city = code ? AIRPORT_TO_CITY[code] : cities.get(text.split(',')[0].trim().toLowerCase())
+  if (!city) return null
+  return DESTINATION_QUERIES[city] ?? `${city} travel landmark scenic landscape`
 }
 
-/**
- * Fetches a destination image URL from Unsplash for a given location.
- * Converts airport codes to city names for better results.
- * Uses destination-aware queries for distinctive, aspirational images.
- * Returns null if no image is found or on error.
- */
-export async function getDestinationImageUrl(location: string, tripTitle?: string): Promise<string | null> {
-  if (!UNSPLASH_ACCESS_KEY) {
-    console.warn('UNSPLASH_ACCESS_KEY not configured')
-    return null
-  }
-
-  // Convert airport codes to city names
-  const cityName = locationToCity(location)
-
-  // Build destination-aware query
-  const searchQuery = buildSearchQuery(cityName)
-  if (process.env.NODE_ENV === 'development') {
-    console.log(`Unsplash search: "${location}" → "${cityName}" → "${searchQuery}"`)
-  }
+export async function getDestinationImageUrl(location: string): Promise<string | null> {
+  const searchQuery = coverSearchQuery(location)
+  if (!searchQuery || !UNSPLASH_ACCESS_KEY) return null
 
   try {
     const params = new URLSearchParams({
@@ -164,63 +139,12 @@ export async function getDestinationImageUrl(location: string, tripTitle?: strin
       }
     )
 
-    if (!response.ok) {
-      console.error('Unsplash API error:', response.status, response.statusText)
-      return null
-    }
+    if (!response.ok) return null
 
     const data: UnsplashSearchResult = await response.json()
 
-    if (data.results.length === 0) {
-      console.log('No Unsplash results for:', searchQuery)
-
-      // Fallback: use trip title as search query (AI-generated titles
-      // often contain country/region info, e.g. "Japan Onsen Hot Springs Getaway")
-      if (tripTitle) {
-        const titleQuery = tripTitle
-          .replace(/trip to /i, '')
-          .replace(/\s*-\s*\w{3}\s+\d{4}$/i, '') // Remove " - Apr 2026" suffix
-          .trim()
-          .slice(0, 100) // Cap length — don't leak long AI titles to third-party API
-        if (process.env.NODE_ENV === 'development') {
-          console.log('Trying fallback with trip title:', titleQuery)
-        }
-        const fallbackParams = new URLSearchParams({
-          query: `${titleQuery} travel`,
-          orientation: 'landscape',
-          per_page: '5',
-        })
-        const fallbackResponse = await fetch(
-          `https://api.unsplash.com/search/photos?${fallbackParams}`,
-          {
-            headers: {
-              Authorization: `Client-ID ${UNSPLASH_ACCESS_KEY}`,
-            },
-            next: { revalidate: 86400 },
-          }
-        )
-        if (fallbackResponse.ok) {
-          const fallbackData: UnsplashSearchResult = await fallbackResponse.json()
-          if (fallbackData.results.length > 0) {
-            const selected = fallbackData.results[0]
-            console.log('Fallback image from title:', selected.alt_description || selected.description || 'no description')
-            return selected.urls.regular
-          }
-        }
-      }
-      if (process.env.NODE_ENV === 'development') {
-        console.log('No Unsplash results for location or title:', cityName, tripTitle)
-      }
-      return null
-    }
-
-    // Return the first result (Unsplash relevance sorting is usually good)
-    const selected = data.results[0]
-    console.log('Selected image:', selected.alt_description || selected.description || 'no description')
-    
-    return selected.urls.regular
-  } catch (error) {
-    console.error('Failed to fetch Unsplash image:', error)
+    return data.results[0]?.urls.regular ?? null
+  } catch {
     return null
   }
 }

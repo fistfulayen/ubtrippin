@@ -225,6 +225,17 @@ function extractCityFromLocation(
   const airportCity = cityFromAirportCode(city)
   if (airportCity) return airportCity
 
+  if (kind === 'restaurant') {
+    // Don't promote reservation prose or a street address to a destination.
+    for (const part of city.split(',')) {
+      const component = part.trim().replace(/^\d{4,6}\s+/, '')
+      if (!/^[\p{L} .'-]+$/u.test(component)) continue
+      const known = resolveKnownCityFromText(component)
+      if (typeof known === 'string') return known
+    }
+    return null
+  }
+
   if (city.includes(',')) {
     const segments = city.split(',').map((segment) => segment.trim()).filter(Boolean)
     if (segments.length > 0) {
@@ -243,10 +254,6 @@ function extractCityFromLocation(
 
       return city
     }
-  }
-
-  if (kind === 'restaurant') {
-    return null
   }
 
   if (kind === 'hotel') {

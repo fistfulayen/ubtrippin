@@ -2,18 +2,15 @@
  * POST /api/v1/trips/:id/auto-cover
  *
  * Automatically find and set a cover image for a trip based on its items.
- * For event trips: searches Brave Images for performer/event name.
- * For travel trips: searches Unsplash for destination.
+ * Only canonical destinations are used for automatic searches.
  * Skips if the trip already has a cover image.
  */
 
 import { NextRequest, NextResponse } from 'next/server'
 import { createClient } from '@/lib/supabase/server'
 import { isValidUUID } from '@/lib/validation'
-import { searchBraveImages } from '@/lib/images/brave-image-search'
-import { storeCoverImage } from '@/lib/images/store-cover-image'
 import { getDestinationImageUrl } from '@/lib/images/unsplash'
-import { createSecretClient } from '@/lib/supabase/service'
+import { getPrimaryLocation } from '@/lib/trips/assignment'
 
 export async function POST(
   _request: NextRequest,
@@ -33,7 +30,7 @@ export async function POST(
   // Get trip (check ownership and current image)
   const { data: trip } = await supabase
     .from('trips')
-    .select('id, title, cover_image_url, user_id')
+    .select('id, cover_image_url, user_id')
     .eq('id', tripId)
     .single()
 
@@ -49,55 +46,25 @@ export async function POST(
   // Get trip items to determine search strategy
   const { data: items } = await supabase
     .from('trip_items')
-    .select('kind, details_json, start_location')
+    .select('kind, details_json, start_location, end_location')
     .eq('trip_id', tripId)
 
   if (!items || items.length === 0) {
     return NextResponse.json({ skipped: true, reason: 'no items' })
   }
 
-  // Check if this is an event-driven trip
-  const isEventTrip = items.every((i) =>
-    i.kind === 'ticket' || i.kind === 'activity' ||
-    (i.details_json as Record<string, unknown> | null)?.event_name != null
-  )
-
-  let coverImageUrl: string | null = null
-
-  if (isEventTrip) {
-    const details = items[0].details_json as Record<string, unknown> | null
-    const performer = details?.performer as string | undefined
-    const eventName = details?.event_name as string | undefined
-    const query = performer || eventName || trip.title
-
-    if (query) {
-      // Try Brave Images first (better for performers/events)
-      const braveImage = await searchBraveImages(query)
-      if (braveImage) {
-        coverImageUrl = await storeCoverImage(braveImage, user.id, tripId)
-      }
-      // Fall back to Unsplash
-      if (!coverImageUrl) {
-        coverImageUrl = await getDestinationImageUrl(query, trip.title)
-      }
-    }
-  } else {
-    // Regular trip — search by location
-    const location = items.find((i) => i.start_location)?.start_location
-    if (location) {
-      const query = location
-        .replace(/\s*\([A-Z]{3}\)\s*/g, ' ')
-        .replace(/^[A-Z]{3}\s*[-–]\s*/, '')
-        .trim()
-      coverImageUrl = await getDestinationImageUrl(query, trip.title)
-    }
-  }
+  const location = getPrimaryLocation(items)
+  const coverImageUrl = location ? await getDestinationImageUrl(location) : null
 
   if (coverImageUrl) {
-    await createSecretClient()
+    const { error } = await supabase
       .from('trips')
       .update({ cover_image_url: coverImageUrl })
       .eq('id', tripId)
+      .eq('user_id', user.id)
+      .select('id')
+      .single()
+    if (error) return NextResponse.json({ error: 'Could not set cover' }, { status: 409 })
     return NextResponse.json({ set: true, url: coverImageUrl })
   }
 

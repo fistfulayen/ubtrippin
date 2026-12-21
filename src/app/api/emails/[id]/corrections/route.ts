@@ -6,6 +6,7 @@ import type { ExtractedItem } from '@/lib/ai/extract-travel-data'
 import type { Json } from '@/types/database'
 import { getPrimaryLocation, recomputeTripPrimaryLocation } from '@/lib/trips/assignment'
 import { buildTripItemDetails } from '@/lib/utils'
+import { resolveTripWriteAccess } from '@/lib/trips/access'
 import { isValidUUID } from '@/lib/validation'
 
 interface CorrectionRequest {
@@ -72,6 +73,19 @@ export async function POST(
   const originalItems = (email.extracted_json as { items?: ExtractedItem[] })?.items || []
 
   try {
+    // Read link metadata for this owned email, including links the session
+    // can no longer see. Reject the entire correction before the first write.
+    const { data: links, error: linkError } = await secretClient
+      .from('trip_items')
+      .select('id, trip_id, user_id')
+      .eq('source_email_id', id)
+      .order('created_at')
+      .order('id')
+    if (linkError || !links) throw new Error('Cannot load linked items')
+    if (!(await canCorrectLinks(supabase, user.id, links))) {
+      return NextResponse.json({ error: 'Cannot edit the linked trip' }, { status: 403 })
+    }
+
     // 1. Calculate and save individual corrections for analytics
     const corrections = computeCorrections(originalItems, corrected_items)
 
@@ -94,15 +108,19 @@ export async function POST(
       items: corrected_items,
     }
 
-    await secretClient
+    const { error: emailError } = await secretClient
       .from('source_emails')
       .update({ extracted_json: updatedExtraction })
       .eq('id', id)
+      .eq('user_id', user.id)
+      .select('id')
+      .single()
+    if (emailError) throw new Error('Cannot update source email')
 
     // 3. Update/create trip_items based on corrected data
-    const affectedTripIds = await syncTripItems(secretClient, user.id, id, corrected_items)
+    const affectedTripIds = await syncTripItems(supabase, user.id, id, corrected_items, links)
     for (const tripId of affectedTripIds) {
-      await refreshTripPrimaryLocation(secretClient, tripId)
+      await refreshTripPrimaryLocation(supabase, tripId)
     }
 
     // 4. Create learning example if requested
@@ -236,30 +254,47 @@ function computeCorrections(
   return corrections
 }
 
+type SessionClient = Awaited<ReturnType<typeof createClient>>
+type ItemLink = { id: string; trip_id: string | null; user_id: string }
+
+async function canCorrectLinks(supabase: SessionClient, userId: string, links: ItemLink[]) {
+  const owners = new Map<string, string>()
+  for (const link of links) {
+    if (link.trip_id === null) {
+      if (link.user_id !== userId) return false
+      continue
+    }
+    if (!owners.has(link.trip_id)) {
+      const access = await resolveTripWriteAccess({ supabase, userId, tripId: link.trip_id })
+      if (!access.allowed) return false
+      owners.set(link.trip_id, access.trip.user_id)
+    }
+    if (link.user_id !== owners.get(link.trip_id)) return false
+  }
+  return true
+}
+
+// Mutations use the caller's RLS session. Match the original link as well
+// so concurrent reassignment cannot redirect an update or deletion.
 async function syncTripItems(
-  supabase: ReturnType<typeof createSecretClient>,
+  supabase: SessionClient,
   userId: string,
   emailId: string,
-  items: ExtractedItem[]
+  items: ExtractedItem[],
+  existingItems: ItemLink[]
 ): Promise<Set<string>> {
-  // Get existing trip items for this email
-  const { data: existingItems } = await supabase
-    .from('trip_items')
-    .select('id, trip_id, kind, confirmation_code')
-    .eq('source_email_id', emailId)
-
   // Simple approach: update existing items and create new ones as needed
   // For more sophisticated matching, could compare confirmation_code + kind
   const affectedTripIds = new Set<string>()
 
   for (let i = 0; i < items.length; i++) {
     const item = items[i]
-    const existingItem = existingItems?.[i]
+    const existingItem = existingItems[i]
 
     if (existingItem) {
       if (existingItem.trip_id) affectedTripIds.add(existingItem.trip_id)
       // Update existing item
-      await supabase
+      const update = supabase
         .from('trip_items')
         .update({
           kind: item.kind,
@@ -279,15 +314,23 @@ async function syncTripItems(
           needs_review: false,
         })
         .eq('id', existingItem.id)
+        .eq('user_id', existingItem.user_id)
+        .eq('source_email_id', emailId)
+      const matched = existingItem.trip_id === null
+        ? update.is('trip_id', null)
+        : update.eq('trip_id', existingItem.trip_id)
+      const { error } = await matched.select('id').single()
+      if (error) throw new Error('Cannot update linked item')
     } else {
       // Need to find or create a trip first
-      const { data: trips } = await supabase
+      const { data: trips, error: lookupError } = await supabase
         .from('trips')
         .select('id')
         .eq('user_id', userId)
         .order('created_at', { ascending: false })
         .limit(1)
 
+      if (lookupError) throw new Error('Cannot find trip')
       let tripId = trips?.[0]?.id
 
       if (!tripId) {
@@ -305,13 +348,14 @@ async function syncTripItems(
           .select()
           .single()
 
-        tripId = newTrip?.id
+        if (!newTrip) throw new Error('Cannot create trip')
+        tripId = newTrip.id
       }
 
       if (tripId) {
         affectedTripIds.add(tripId)
         // Create new item
-        await supabase.from('trip_items').insert({
+        const { error } = await supabase.from('trip_items').insert({
           user_id: userId,
           trip_id: tripId,
           kind: item.kind,
@@ -331,24 +375,29 @@ async function syncTripItems(
           needs_review: false,
           source_email_id: emailId,
         })
+        if (error) throw new Error('Cannot insert linked item')
       }
     }
   }
 
-  // Remove items that no longer exist
-  if (existingItems && existingItems.length > items.length) {
-    const idsToRemove = existingItems.slice(items.length).map((item) => item.id)
-    await supabase.from('trip_items').delete().in('id', idsToRemove)
-    for (const item of existingItems.slice(items.length)) {
-      if (item.trip_id) affectedTripIds.add(item.trip_id)
-    }
+  for (const item of existingItems.slice(items.length)) {
+    const remove = supabase.from('trip_items').delete()
+      .eq('id', item.id)
+      .eq('user_id', item.user_id)
+      .eq('source_email_id', emailId)
+    const matched = item.trip_id === null
+      ? remove.is('trip_id', null)
+      : remove.eq('trip_id', item.trip_id)
+    const { error } = await matched.select('id').single()
+    if (error) throw new Error('Cannot remove linked item')
+    if (item.trip_id) affectedTripIds.add(item.trip_id)
   }
 
   return affectedTripIds
 }
 
 async function refreshTripPrimaryLocation(
-  supabase: ReturnType<typeof createSecretClient>,
+  supabase: SessionClient,
   tripId: string
 ): Promise<void> {
   const { data: trip } = await supabase
@@ -357,13 +406,14 @@ async function refreshTripPrimaryLocation(
     .eq('id', tripId)
     .maybeSingle()
 
-  if (!trip) return
+  if (!trip) throw new Error('Cannot read trip')
 
-  const { data: items } = await supabase
+  const { data: items, error: readError } = await supabase
     .from('trip_items')
     .select('kind, start_location, end_location, details_json')
     .eq('trip_id', tripId)
 
+  if (readError || !items) throw new Error('Cannot read trip items')
   const nextLocation = recomputeTripPrimaryLocation(
     (items ?? []).map((item) => ({
       kind: item.kind,
@@ -374,10 +424,13 @@ async function refreshTripPrimaryLocation(
     trip.primary_location
   )
 
-  await supabase
+  const { error } = await supabase
     .from('trips')
     .update({ primary_location: nextLocation })
     .eq('id', tripId)
+    .select('id')
+    .single()
+  if (error) throw new Error('Cannot update trip location')
 }
 
 async function createExtractionExample(

@@ -101,14 +101,18 @@ function parsePurpose(text: string): string | null {
   return match?.[1]?.trim() ?? null
 }
 
-function looksLikeAddressLine(line: string): boolean {
-  if (/^\d+\s+(people|guests?|covers?)$/i.test(line)) return false
-  if (/^\bparty of\b/i.test(line)) return false
-  return (
-    /,\s*[A-Za-z]{2,}\b/.test(line) ||
-    /\b\d{5}(?:-\d{4})?\b/.test(line) ||
-    /\d+\s+[A-Za-z].*(?:Street|St\.?|Avenue|Ave\.?|Road|Rd\.?|Boulevard|Blvd\.?|Lane|Ln\.?|Drive|Dr\.?|Way|Place|Pl\.?)/i.test(line)
-  )
+function reservationAddress(lines: string[]): string | null {
+  for (const line of lines) {
+    if (line.length > 250 || /@|https?:|^(?:hello|hi|dear|thanks?|guest|confirmation|reservation|booking)\b/i.test(line)) continue
+    const address = line.replace(/^(?:restaurant\s+)?address\s*:\s*/i, '')
+    // A comma, postal code, date or booking reference alone is insufficient.
+    if (/^\d+[A-Za-z]?(?:[-/]\d+)?\s+[^,]{1,90}\b(?:street|st|avenue|ave|road|rd|boulevard|blvd|lane|ln|drive|dr|way|place|pl|court|ct|square|sq)\b/i.test(address)
+        || /^(?:via|viale|piazza|rue|avenue|calle|plaza)\s+[^,]{1,90},?\s+\d+\b/i.test(address)
+        || (address !== line && /\d/.test(address) && /\p{L}/u.test(address) && address.includes(','))) {
+      return address
+    }
+  }
+  return null
 }
 
 function isMetadataLine(line: string): boolean {
@@ -184,7 +188,7 @@ export function parseRestaurantReservationEmail(subject: string, bodyText: strin
 
   if (!restaurantName || !date) return null
 
-  const addressLine = lines.find((line) => looksLikeAddressLine(line)) ?? null
+  const addressLine = reservationAddress(lines)
 
   const confidence =
     0.95 -
