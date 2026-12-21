@@ -397,7 +397,7 @@ Returns a 1-hour signed download URL for an attachment from a processed email. I
 POST /api/v1/trips/:id/auto-cover
 ```
 
-Automatically finds and sets a cover image for a trip. For event trips (concerts, etc.): searches for performer/event images. For travel trips: searches for destination photos. Skips if the trip already has a cover image.
+Automatically searches for a photo using a locally recognized destination. Skips trips with an existing cover or no recognized destination. For a performer, event or other custom image, use the manual image picker.
 
 ---
 
