@@ -41,7 +41,7 @@
     "remark-rehype": "^11.1.2",
     "resend": "^6.12.2",
     "rss-parser": "^3.13.0",
-    "sanitize-html": "^2.18.1",
+    "sanitize-html": "^2.18.2",
     "stripe": "^20.4.0",
     "svix": "^1.92.2",
     "tailwind-merge": "^3.4.0",
@@ -89,7 +89,9 @@
       "@humanfs/node@0.16": "0.16.8",
       "vite@7": "7.3.8",
       "cross-spawn": "7.1.2",
-      "vite@7>esbuild": "0.28.1"
+      "vite@7>esbuild": "0.28.1",
+      "domutils@3": "4.1.2",
+      "domutils@4": "4.1.2"
     }
   }
 }
