@@ -7,12 +7,15 @@ services:
       context: .
       dockerfile: Dockerfile
       args:
-        - NEXT_PUBLIC_SUPABASE_URL=${NEXT_PUBLIC_SUPABASE_URL}
-        - NEXT_PUBLIC_SUPABASE_ANON_KEY=${NEXT_PUBLIC_SUPABASE_ANON_KEY}
+        - NEXT_PUBLIC_SUPABASE_URL=${NEXT_PUBLIC_SUPABASE_URL:?Set NEXT_PUBLIC_SUPABASE_URL}
+        - NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY=${NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY:?Set NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY}
     ports:
-      - "3000:3000"
+      - "127.0.0.1:3000:3000"
     environment:
       - NODE_ENV=production
+      - NEXT_PUBLIC_SUPABASE_URL=${NEXT_PUBLIC_SUPABASE_URL:?Set NEXT_PUBLIC_SUPABASE_URL}
+      - NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY=${NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY:?Set NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY}
+      - STRIPE_SECRET_KEY=${STRIPE_SECRET_KEY:?Set STRIPE_SECRET_KEY}
       # Runtime secrets (not baked into image)
       - SUPABASE_SECRET_KEY=${SUPABASE_SECRET_KEY}
       - RESEND_API_KEY=${RESEND_API_KEY}
@@ -21,7 +24,7 @@ services:
     # Security: Read-only filesystem
     read_only: true
     tmpfs:
-      - /tmp
+      - /tmp:rw,noexec,nosuid,nodev,size=64m
     # Security: Drop all capabilities
     cap_drop:
       - ALL
@@ -32,6 +35,7 @@ services:
     deploy:
       resources:
         limits:
+          pids: 128
           cpus: '1'
           memory: 512M
         reservations:
@@ -41,7 +45,14 @@ services:
     restart: unless-stopped
     # Health check
     healthcheck:
-      test: ["CMD", "wget", "-q", "--spider", "http://localhost:3000/api/health"]
+      test:
+        - CMD
+        - node
+        - -e
+        - >-
+          fetch('http://127.0.0.1:3000/api/health', {redirect: 'error'})
+          .then(async r => { if (!r.ok || (await r.json()).status !== 'ok') process.exit(1) })
+          .catch(() => process.exit(1))
       interval: 30s
       timeout: 10s
       retries: 3
