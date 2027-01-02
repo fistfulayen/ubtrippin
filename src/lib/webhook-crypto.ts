@@ -49,7 +49,7 @@ export function decryptWebhookSecret(encrypted: string): string {
   const ciphertext = payload.subarray(IV_LENGTH + AUTH_TAG_LENGTH)
 
   const key = getEncryptionKey()
-  const decipher = crypto.createDecipheriv('aes-256-gcm', key, iv)
+  const decipher = crypto.createDecipheriv('aes-256-gcm', key, iv, { authTagLength: AUTH_TAG_LENGTH })
   decipher.setAuthTag(authTag)
 
   const plaintext = Buffer.concat([decipher.update(ciphertext), decipher.final()]).toString('utf8')
