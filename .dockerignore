@@ -1,36 +1,24 @@
-# Dependencies
-node_modules
-
-# Build output
-.next
-out
-
-# Environment files (never copy secrets into image)
-.env
-.env.*
-!.env.example
-!.env.local.example
-
-# IDE
-.idea
-.vscode
-*.swp
-
-# Git
-.git
-.gitignore
-
-# Docker
-Dockerfile
-docker-compose*.yml
-.dockerignore
-
-# Testing
-coverage
-.nyc_output
-
-# Misc
-README.md
-CLAUDE.md
-.claude
-*.log
+# Default deny. Only send the web application and event job to the daemon.
+**
+!package.json
+!pnpm-lock.yaml
+!pnpm-workspace.yaml
+!next.config.ts
+!tsconfig.json
+!postcss.config.mjs
+!src/
+!src/**
+!content/
+!content/**
+!public/
+!public/**
+!scripts/discover-events.ts
+!scripts/lib/
+!scripts/lib/**
+**/.env*
+**/.git
+**/.npmrc
+**/node_modules
+**/*.pem
+**/*.key
+**/*.log

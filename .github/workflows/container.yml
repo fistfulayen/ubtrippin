@@ -1,0 +1,26 @@
+name: Container checks
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  container:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - name: Build with synthetic public settings
+        run: |
+          docker build --iidfile "$RUNNER_TEMP/ubtrippin.id" \
+            --build-arg NEXT_PUBLIC_SUPABASE_URL=https://test.example.invalid \
+            --build-arg NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY=fixture-public-key .
+      - name: Verify isolation and startup without external networking
+        run: sh scripts/check-container.sh "$(cat "$RUNNER_TEMP/ubtrippin.id")"
