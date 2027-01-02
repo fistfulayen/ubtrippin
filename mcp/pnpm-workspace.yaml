@@ -1,0 +1,5 @@
+packages: []
+# Apply during dependency resolution. CI installs only reviewed lockfiles.
+blockExoticSubdeps: true
+minimumReleaseAge: 10080
+trustPolicy: no-downgrade
